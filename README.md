@@ -69,6 +69,11 @@ QuickBite ETA was a single container. This one adds four new ideas:
 1. **Docker Desktop** running (whale 🐳 icon steady in the menu bar).
 2. **An OpenAI API key** with credit — <https://platform.openai.com/api-keys>.
 
+The current code in this repository uses **Groq for chat responses** and **Gemini for
+embeddings**. The OpenAI prerequisite and setup below are retained as an alternative
+provider option; see [LLM and embedding providers](#-llm-and-embedding-providers) for
+how the roles differ and what to change when switching embedding providers.
+
 This project makes real paid API calls, but they are tiny: embedding the three sample
 docs plus a handful of questions costs well under one US cent using
 `text-embedding-3-small` and `gpt-4o-mini`.
@@ -101,6 +106,17 @@ Verify it exists:
 ```bash
 ls -la .env
 ```
+
+For the current Groq + Gemini setup, `.env` needs both provider keys:
+
+```dotenv
+GROQ_API_KEY=your-groq-api-key
+GEMINI_API_KEY=your-gemini-api-key
+```
+
+The `OPENAI_API_KEY` example above is for the OpenAI alternative. Set the key(s) for
+the providers your code is configured to use. Compose reads `.env` when the container
+starts; after changing it, recreate the app with `docker compose up -d --force-recreate`.
 
 ### Step 3 — Confirm Docker Desktop is running
 Whale 🐳 icon steady in the menu bar.
@@ -237,6 +253,61 @@ to 60 seconds and prints its progress. The alternative fix is a `healthcheck` on
 plus `depends_on: condition: service_healthy`.
 
 This is one of the most common Compose gotchas in the wild.
+
+---
+
+## 🔑 LLM and embedding providers
+
+Chat generation and embeddings are separate jobs in this RAG application:
+
+| Job | Current provider in this repository | Alternatives |
+|---|---|---|
+| Answer generation (`/ask`) | Groq (`GROQ_API_KEY`) | OpenAI or another chat API, after changing the client in `app.py` |
+| Document and query embeddings | Gemini (`GEMINI_API_KEY`, `gemini-embedding-001`) | OpenAI embeddings or a local embedding model |
+
+**Groq is the chat provider here, not the embedding provider.** The Groq API currently
+documents chat and other inference endpoints, but no text-embedding endpoint, so a
+Groq API key cannot be used by itself to produce Chroma vectors. Use Gemini or OpenAI
+for embeddings while continuing to use Groq for chat. Provider APIs can change; check
+Groq's [API reference](https://console.groq.com/docs/api-reference) for its current
+endpoint list.
+
+### Gemini embeddings (current configuration)
+
+The project implements `GeminiEmbeddingFunction` in `embeddings/gemini_embedding.py`.
+It uses Gemini's `gemini-embedding-001` model for both document chunks and query text.
+Keep the same embedding function and model in `ingest.py` and `app.py`, and set
+`GEMINI_API_KEY` in `.env`. Google documents the model and embedding API in its
+[Gemini embeddings guide](https://ai.google.dev/gemini-api/docs/embeddings).
+
+### OpenAI embeddings (alternative)
+
+OpenAI can also provide embeddings. The `openai` dependency is already listed in
+`requirements.txt`; configure an OpenAI embedding function in **both** `ingest.py` and
+`app.py`, using the same model and `OPENAI_API_KEY`. For example, replace the Gemini
+embedding function with Chroma's OpenAI embedding function:
+
+```python
+from chromadb.utils.embedding_functions import OpenAIEmbeddingFunction
+
+embedding_function = OpenAIEmbeddingFunction(
+    api_key=os.environ["OPENAI_API_KEY"],
+    model_name="text-embedding-3-small",
+)
+```
+
+Keep the same dimensions and model for ingestion and search. If you change embedding
+providers or models, re-embed the documents into a fresh Chroma collection before
+querying; vectors from different embedding models are not interchangeable. The current
+Gemini code uses 768 dimensions, so do not mix it with OpenAI vectors in the same
+collection.
+
+### About Groq embeddings
+
+There is no Groq embedding implementation in this project. Use Groq for generation and
+pair it with Gemini or OpenAI for embeddings. This separation is normal: the chat model
+writes answers, while the embedding model turns document and query text into vectors
+for Chroma retrieval.
 
 ---
 
